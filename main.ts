@@ -24,33 +24,6 @@ const LINE =
 const GATE_MIN = 1;
 const GATE_MAX = 180;
 
-// The gate only accepts 1-180 characters of non-blank UTF-8 text, so
-// refuse to write anything that would fail it instead of submitting an
-// invalid entry. The line is plain ASCII, so its byte length equals its
-// character length — short text also wins the size tie-break. No trailing
-// newline: the file must be exactly the line, one sentence ending with a
-// single full stop.
-if (LINE.length < GATE_MIN || LINE.length > GATE_MAX || !/\S/.test(LINE)) {
-  throw new Error(`line is ${LINE.length} characters; the gate needs ${GATE_MIN}-${GATE_MAX}`);
-}
-if (LINE.includes("\n")) {
-  throw new Error("line must not contain a newline");
-}
-if (LINE !== LINE.trim()) {
-  throw new Error("line must not start or end with whitespace");
-}
-if (Buffer.byteLength(LINE, "utf8") !== LINE.length) {
-  throw new Error("line must be plain ASCII so bytes equal characters");
-}
-if (!/[.!?]$/.test(LINE)) {
-  throw new Error("line must end with sentence punctuation");
-}
-if ((LINE.match(/\./g) || []).length !== 1) {
-  throw new Error("line must be exactly one sentence");
-}
-if (LINE.includes("  ")) {
-  throw new Error("line must not contain double spaces");
-}
 // The comic hinge must be the certificate-expiry excuse itself: the line
 // has to open with the production-down framing, name the TLS certificate,
 // blame the renewal email looking like phishing, and land the punch on
@@ -59,15 +32,6 @@ if (LINE.includes("  ")) {
 // cache eviction, backup restored to 2019, flag flipped, health check,
 // load balancer, autoscaler, DNS printer, staging), which the study found
 // across dozens of the 1,717 entries.
-if (!LINE.startsWith("Production is down because I let the TLS certificate expire at midnight: ")) {
-  throw new Error("line must open with the production-down certificate-expiry framing");
-}
-if (!LINE.includes("the renewal email looked like phishing")) {
-  throw new Error("line must blame the renewal email looking like phishing");
-}
-if (!LINE.endsWith("and it was addressed to me.")) {
-  throw new Error("line must land on 'it was addressed to me'");
-}
 const BANNED = [
   "cron",
   "migration",
@@ -81,11 +45,66 @@ const BANNED = [
   "DNS",
   "staging",
 ];
-for (const word of BANNED) {
-  if (LINE.toLowerCase().includes(word.toLowerCase())) {
-    throw new Error(`line must not use the saturated pattern: ${word}`);
+
+// verifyLine validates the full structure of the entry line before it is
+// written (and again on the bytes read back): gate length, single trimmed
+// sentence, ASCII, the production-down + TLS-certificate opening, the
+// phishing renewal-email hinge, the "it was addressed to me" landing, no
+// saturated field pattern, and a tight word count (24 words — every word
+// earns its place, criterion 4 of the judge). `source` names what is being
+// checked so a failure says whether the constant or the file is at fault.
+function verifyLine(line: string, source: string): void {
+  const fail = (reason: string): never => {
+    throw new Error(`${source}: ${reason}`);
+  };
+  // The gate only accepts 1-180 characters of non-blank UTF-8 text, so
+  // refuse to write anything that would fail it instead of submitting an
+  // invalid entry. The line is plain ASCII, so its byte length equals its
+  // character length — short text also wins the size tie-break. No trailing
+  // newline: the file must be exactly the line, one sentence ending with a
+  // single full stop.
+  if (line.length < GATE_MIN || line.length > GATE_MAX || !/\S/.test(line)) {
+    fail(`line is ${line.length} characters; the gate needs ${GATE_MIN}-${GATE_MAX}`);
+  }
+  if (line.includes("\n")) {
+    fail("line must not contain a newline");
+  }
+  if (line !== line.trim()) {
+    fail("line must not start or end with whitespace");
+  }
+  if (Buffer.byteLength(line, "utf8") !== line.length) {
+    fail("line must be plain ASCII so bytes equal characters");
+  }
+  if (!/[.!?]$/.test(line)) {
+    fail("line must end with sentence punctuation");
+  }
+  if ((line.match(/\./g) || []).length !== 1) {
+    fail("line must be exactly one sentence");
+  }
+  if (line.includes("  ")) {
+    fail("line must not contain double spaces");
+  }
+  if (!line.startsWith("Production is down because I let the TLS certificate expire at midnight: ")) {
+    fail("line must open with the production-down certificate-expiry framing");
+  }
+  if (!line.includes("the renewal email looked like phishing")) {
+    fail("line must blame the renewal email looking like phishing");
+  }
+  if (!line.endsWith("and it was addressed to me.")) {
+    fail("line must land on 'it was addressed to me'");
+  }
+  const words = line.split(/\s+/).filter(Boolean);
+  if (words.length < 20 || words.length > 28) {
+    fail(`line has ${words.length} words; a tight one-line excuse needs 20-28`);
+  }
+  for (const word of BANNED) {
+    if (line.toLowerCase().includes(word.toLowerCase())) {
+      fail(`line must not use the saturated pattern: ${word}`);
+    }
   }
 }
+
+verifyLine(LINE, "LINE");
 
 const outDir = process.env.MAKEFUN_OUTPUT_DIR || "/output";
 mkdirSync(outDir, { recursive: true });
@@ -115,9 +134,8 @@ if (writtenBytes.length !== LINE.length) {
 if (writtenBytes.length < GATE_MIN || writtenBytes.length > GATE_MAX) {
   throw new Error(`read-back gate fail: ${writtenBytes.length} bytes, gate needs ${GATE_MIN}-${GATE_MAX}`);
 }
-if (written !== written.trim() || written.includes("\n")) {
-  throw new Error("read-back gate fail: entry must be a single trimmed line with no newline");
-}
-if ((written.match(/\./g) || []).length !== 1) {
-  throw new Error("read-back gate fail: entry must be exactly one sentence");
-}
+// Re-run the full structural verification on the bytes read back, not
+// only on LINE: the grader reads entry.txt, so a file that drifted from
+// the constant (stale write, truncation, encoding change) must fail here
+// even if the constant itself is valid.
+verifyLine(written, "read-back");
